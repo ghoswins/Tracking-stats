@@ -1,0 +1,64 @@
+name: Build BloxTrack APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip proyek (jika ada file .zip)
+        run: |
+          for z in *.zip; do
+            if [ -f "$z" ]; then
+              unzip -o "$z" -d android_extracted
+            fi
+          done
+
+      - name: Cari folder proyek Android
+        id: find_project
+        run: |
+          # Pilih folder yang berisi settings.gradle.kts DAN app/build.gradle.kts
+          PROJECT_DIR=""
+          while IFS= read -r f; do
+            d=$(dirname "$f")
+            if [ -f "$d/app/build.gradle.kts" ]; then
+              PROJECT_DIR="$d"
+              break
+            fi
+          done < <(find . -name settings.gradle.kts -not -path '*/node_modules/*' | sort)
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "Proyek Android (settings.gradle.kts + app/build.gradle.kts) tidak ditemukan"
+            exit 1
+          fi
+          echo "Ditemukan di: $PROJECT_DIR"
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Terima lisensi Android SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+
+      # AGP 8.7.x butuh Gradle minimal 8.9, sedangkan bawaan runner hanya 8.5.
+      # Unduh Gradle 8.10.2 sendiri dan panggil lewat path absolut.
+      - name: Pasang Gradle 8.10.2
+        run: |
+          curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.10.2-bin.zip
+          sudo unzip -q /tmp/gradle.zip -d /opt
+          /opt/gradle-8.10.2/bin/gradle --version
+
+      - name: Build debug APK
+        working-directory: ${{ steps.find_project.outputs.dir }}
+        run: /opt/gradle-8.10.2/bin/gradle assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BloxTrack-Debug-APK
+          path: ${{ steps.find_project.outputs.dir }}/app/build/outputs/apk/debug/*.apk
