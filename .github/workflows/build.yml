@@ -1,0 +1,94 @@
+Build · YML
+name: Build APK
+ 
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+ 
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+ 
+      # Jika proyek di-upload sebagai .zip, ekstrak dulu (nama file bebas, boleh ada spasi)
+      - name: Unzip proyek (jika ada file .zip)
+        run: |
+          find . -maxdepth 2 -iname "*.zip" -not -path "./.git/*" -print0 | while IFS= read -r -d '' z; do
+            echo "Mengekstrak: $z"
+            unzip -o -q "$z" -d "$(dirname "$z")"
+          done
+ 
+      # Cari folder proyek (di mana pun lokasinya), lalu simpan path-nya
+      - name: Cari folder proyek
+        run: |
+          SETTINGS=$(find . -type f \( -name "settings.gradle.kts" -o -name "settings.gradle" \) \
+            -not -path "./.git/*" -not -path "*/node_modules/*" | head -n 1)
+          if [ -z "$SETTINGS" ]; then
+            echo "settings.gradle(.kts) tidak ditemukan. Isi repo:"
+            find . -not -path "./.git/*" | head -50
+            exit 1
+          fi
+          DIR=$(dirname "$SETTINGS")
+          echo "Folder proyek: $DIR"
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+ 
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+ 
+      # SDK Android sudah terpasang di ubuntu-latest, cukup terima lisensinya
+      - name: Terima lisensi Android SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+ 
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.5'
+ 
+      # Mirror Maven Central (hindari error 429 Too Many Requests)
+      - name: Buat init script mirror
+        run: |
+          mkdir -p ~/.gradle
+          cat > ~/.gradle/mirror.init.gradle << 'GRADLE'
+          beforeSettings { settings ->
+            def mirror = "https://maven-central.storage-download.googleapis.com/maven2/"
+            settings.pluginManagement.repositories {
+              maven { url = uri(mirror) }
+            }
+            settings.dependencyResolutionManagement.repositories {
+              maven { url = uri(mirror) }
+            }
+          }
+          GRADLE
+ 
+      - name: Build debug APK (retry 3x)
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          for i in 1 2 3; do
+            echo "=== Percobaan $i ==="
+            if gradle assembleDebug --no-daemon --stacktrace -I ~/.gradle/mirror.init.gradle; then
+              exit 0
+            fi
+            echo "Gagal, menunggu 30 detik sebelum mencoba lagi..."
+            sleep 30
+          done
+          exit 1
+ 
+      - name: Siapkan APK
+        run: |
+          APK=$(find "$PROJECT_DIR" -name "*.apk" -path "*debug*" | head -n 1)
+          echo "APK: $APK"
+          cp "$APK" "$GITHUB_WORKSPACE/Vmos-Ts.apk"
+ 
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vmos-Ts
+          path: Vmos-Ts.apk
+          if-no-files-found: error
