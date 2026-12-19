@@ -1,0 +1,56 @@
+Build · YML
+name: Build APK
+ 
+on:
+  push:
+  workflow_dispatch:
+ 
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+ 
+      - name: Unzip proyek (jika ada file .zip)
+        run: |
+          for z in *.zip; do
+            [ -f "$z" ] && unzip -o -q "$z" -d "unzipped_$(basename "$z" .zip)" || true
+          done
+ 
+      - name: Cari folder proyek
+        run: |
+          SETTINGS=$(find . -name settings.gradle.kts -not -path '*/node_modules/*' | head -n 1)
+          if [ -z "$SETTINGS" ]; then
+            echo "settings.gradle.kts tidak ditemukan. Pastikan yang diunggah adalah proyek Android (bukan proyek web)."
+            exit 1
+          fi
+          DIR=$(dirname "$SETTINGS")
+          echo "Proyek Android: $DIR"
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+ 
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+ 
+      - name: Terima lisensi Android SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+ 
+      - uses: gradle/actions/setup-gradle@v3
+ 
+      - name: Build debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --stacktrace
+ 
+      - name: Ganti nama APK
+        run: |
+          mkdir -p dist
+          cp "$PROJECT_DIR"/app/build/outputs/apk/debug/app-debug.apk "dist/Vmos Ts.apk"
+ 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vmos Ts
+          path: dist/Vmos Ts.apk
+ 
